@@ -25,12 +25,13 @@ HOTELS = [
     {"name": "BAYOU Lara by Barut",  "hotelId": 15718, "areaId": 578, "alert_below": 3700},
     {"name": "Delphin Imperial",      "hotelId": 28054, "areaId": 578, "alert_below": 3900},
     {"name": "Delphin BE Grand",      "hotelId": 12975, "areaId": 578, "alert_below": 3900},
+    {"name": "Rixos Premium Seagate", "hotelId": 72438, "areaId": 674, "alert_below": 4000},  # Sharm el Sheikh
 ]
 
 AIRPORTS  = ["DTM", "CGN"]
 WIN_START = "2027-04-24"   # begin zoekvenster (eerste vakantiedag)
-WIN_END   = "2027-05-08"   # einde zoekvenster
-NIGHTS    = [10, 11, 12]   # te testen nachten
+WIN_END   = "2027-05-08"   # einde zoekvenster: uiterlijk op deze dag terug
+NIGHTS    = [10, 11, 12]   # te testen nachten (Check24 "days" = nachten + 1)
 ROOM      = "A-A-5-0"
 CATERING  = "allinclusive"
 OUTPUT_DIR = Path(__file__).parent
@@ -55,7 +56,7 @@ def build_search_url(hotel: dict, airport: str, nights: int) -> str:
         f"&roomAllocation={ROOM}"
         f"&departureDate={WIN_START}"
         f"&returnDate={WIN_END}"
-        f"&days={nights}"
+        f"&days={nights + 1}"
         f"&pageArea=package"
         f"&areaId={hotel['areaId']}"
         f"&hotelId={hotel['hotelId']}"
@@ -111,11 +112,12 @@ def fetch_calendar(session: requests.Session, hotel: dict, airport: str, nights:
         dep   = item.get("departureDate", "")
         ret   = item.get("returnDate", "")
         price = item.get("price", 0)
-        dur   = int(item.get("travelDays", item.get("travelDuration", nights)))
+        dur   = int(item.get("travelDays", item.get("travelDuration", nights + 1)))
 
         if not dep or not price or price <= 0:
             continue
-        if not (WIN_START <= dep <= WIN_END):
+        # Heen én terug binnen de schoolvakantie
+        if not (WIN_START <= dep and ret and ret <= WIN_END):
             continue
 
         try:
@@ -126,7 +128,7 @@ def fetch_calendar(session: requests.Session, hotel: dict, airport: str, nights:
         offers.append({
             "hotel":       hotel["name"],
             "airport":     airport,
-            "nights":      dur,
+            "nights":      dur - 1,
             "departure":   dep,
             "return":      ret,
             "totalPrice":  price,
@@ -189,8 +191,10 @@ def previous_best_price():
             r.raise_for_status()
             batch = r.json()
             for issue in batch:
-                m = re.search(r"€([\d,]+)", issue["title"])
-                if m:
+                # Alleen Issues met heen+terug binnen het venster tellen mee
+                # (oudere Issues zonder terugdatum kwamen van de buggy filter)
+                m = re.search(r"€([\d,]+) op (\d{4}-\d\d-\d\d) → (\d{4}-\d\d-\d\d)", issue["title"])
+                if m and WIN_START <= m.group(2) and m.group(3) <= WIN_END:
                     prices.append(int(m.group(1).replace(",", "")))
             if len(batch) < 100:
                 break
@@ -313,7 +317,7 @@ def main():
                 print(f"  Geen Issue: €{best_all['totalPrice']:,.0f} is niet lager dan eerdere beste €{prev:,}")
                 return
             create_github_issue(
-                title=f"📅 Datumscanner: beste prijs = €{best_all['totalPrice']:,.0f} op {best_all['departure']} ({best_all['hotel']} / {best_all['airport']})",
+                title=f"📅 Datumscanner: beste prijs = €{best_all['totalPrice']:,.0f} op {best_all['departure']} → {best_all['return']} ({best_all['hotel']} / {best_all['airport']})",
                 body=(
                     f"**Datumscanner resultaat** — {timestamp}\n\n"
                     f"| Hotel | Vliegveld | Vertrek | Terug | Nachten | Prijs |\n"
